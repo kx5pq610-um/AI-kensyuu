@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>がんばれゴエモン 〜Cyberからくり道中 Real Mode〜</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- ピクセルフォント -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'DotGothic16', monospace;
+            background-color: #030712;
+            color: #f3f4f6;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+            overflow-x: hidden;
+        }
+
+        /* リアルなCRT曲面・走査線・ブルーム（発光）効果 */
+        .crt-monitor-frame {
+            background: linear-gradient(145deg, #1f2937, #0f172a);
+            border: 6px solid #374151;
+            box-shadow: 0 0 40px rgba(16, 185, 129, 0.25), inset 0 0 20px rgba(0,0,0,0.9);
+            border-radius: 12px;
+            position: relative;
+        }
+
+        .snes-screen {
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* CRT Scanline & Curved Screen Simulation */
+        .crt-overlay::after {
+            content: " ";
+            display: block;
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.45) 50%),
+                        radial-gradient(circle, transparent 60%, rgba(0,0,0,0.6) 100%);
+            background-size: 100% 4px, 100% 100%;
+            z-index: 15;
+            pointer-events: none;
+            opacity: 0.85;
+        }
+
+        /* パワーLED & FDD LED */
+        .led-green { width: 8px; height: 8px; background-color: #10b981; border-radius: 50%; box-shadow: 0 0 8px #10b981; }
+        .led-red { width: 8px; height: 8px; background-color: #ef4444; border-radius: 50%; box-shadow: 0 0 8px #ef4444; }
+        .led-red.busy { animation: blink 0.1s infinite alternate; }
+
+        @keyframes blink {
+            from { opacity: 0.2; transform: scale(0.9); }
+            to { opacity: 1.0; transform: scale(1.1); }
+        }
+
+        /* Controller Buttons */
+        .sfc-btn {
+            transition: all 0.05s ease;
+            box-shadow: 0 4px 0 rgba(0,0,0,0.6);
+        }
+        .sfc-btn:active {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 rgba(0,0,0,0.8);
+        }
+        .sfc-btn-a { background: linear-gradient(180deg, #ef4444, #dc2626); border: 2px solid #fca5a5; }
+        .sfc-btn-b { background: linear-gradient(180deg, #f59e0b, #d97706); border: 2px solid #fef08a; }
+        .sfc-btn-x { background: linear-gradient(180deg, #3b82f6, #2563eb); border: 2px solid #bfdbfe; }
+        .sfc-btn-y { background: linear-gradient(180deg, #22c55e, #16a34a); border: 2px solid #bbf7d0; }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #090d16; }
+        ::-webkit-scrollbar-thumb { background: #059669; border-radius: 3px; }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-1 sm:p-2 bg-slate-950 text-slate-100">
+
+    <div class="w-full max-w-3xl flex flex-col items-center">
+        <!-- PC-9801 / SFC ハイブリッド モニターヘッダー -->
+        <header class="w-full crt-monitor-frame p-2.5 mb-2 flex flex-col gap-1.5 border-b-2 border-emerald-500/60 shadow-lg">
+            <div class="flex justify-between items-center text-xs">
+                <div class="flex items-center gap-2 font-bold text-emerald-400">
+                    <span class="text-base">💻</span> GOEMON_OS v3.98 [PC-9801VM / SFC DualEngine]
+                    <div class="flex items-center gap-2 ml-2 text-[10px] text-slate-300">
+                        <span class="flex items-center gap-1"><i id="ledPwr" class="led-green"></i> POWER</span>
+                        <span class="flex items-center gap-1"><i id="ledFdd" class="led-red"></i> FDD-A</span>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="terminalBtn" class="bg-slate-900 hover:bg-slate-800 border border-emerald-500/80 px-2 py-0.5 rounded text-[10px] text-emerald-300 font-mono transition">
+                        &gt;_ DOS端末
+                    </button>
+                    <button id="soundModeBtn" class="bg-indigo-950 hover:bg-indigo-900 border border-indigo-400 px-2 py-0.5 rounded text-[10px] text-indigo-200 transition">
+                        🎵 音源: PC-98 FM (YM2608)
+                    </button>
+                    <button id="crtToggleBtn" class="bg-slate-800 hover:bg-slate-700 border border-amber-500/50 px-2 py-0.5 rounded text-[10px] transition">
+                        📺 CRT: ON
+                    </button>
+                </div>
+            </div>
+            
+            <!-- モード切替ツールバー -->
+            <div class="flex justify-between items-center bg-slate-900/90 px-2.5 py-1 rounded text-[11px] border border-slate-700">
+                <div class="flex items-center gap-2">
+                    <span class="text-amber-300 font-bold">⚙️ モード:</span>
+                    <button id="modeCyberBtn" class="bg-emerald-900 hover:bg-emerald-800 border border-emerald-400 px-2 py-0.5 rounded text-emerald-200 font-bold transition">
+                        🖥️ Cyber Edo 2098
+                    </button>
+                    <button id="modeClassicBtn" class="bg-amber-950 hover:bg-amber-900 border border-amber-600 px-2 py-0.5 rounded text-amber-200 transition">
+                        🏯 SFC 伝統江戸
+                    </button>
+                </div>
+                <div id="sysSpecs" class="text-[10px] text-slate-400 font-mono">
+                    CPU: NEC V30 10MHz | SOUND: ONAO 6ch FM
+                </div>
+            </div>
+        </header>
+
+        <!-- ゲームスクリーン (256x224 4:3 比率) -->
+        <div id="screenContainer" class="snes-screen crt-overlay w-full aspect-[4/3] max-h-[62vh] bg-black rounded-lg border-4 border-slate-700 relative overflow-hidden flex items-center justify-center shadow-2xl">
+            <canvas id="gameCanvas" width="256" height="224" class="w-full h-full block bg-black"></canvas>
+
+            <!-- タイトル画面 -->
+            <div id="titleScreen" class="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-4 z-20 text-center">
+                <div class="text-emerald-400 text-[10px] font-bold tracking-widest border-b border-emerald-800 pb-0.5 mb-1 animate-pulse">
+                    NEC PC-9801 / SFC HYBRID REAL EDITION
+                </div>
+                <h1 id="titleHeading" class="text-3xl sm:text-5xl font-extrabold text-emerald-400 drop-shadow-[0_4px_0_rgba(6,78,59,1)] tracking-widest mb-1">
+                    がんばれゴエモン
+                </h1>
+                <p id="subHeading" class="text-xs text-amber-300 mb-3 font-bold">💻 〜Cyberからくり道中＆インパクト大決戦〜 💻</p>
+
+                <div class="bg-slate-900/90 border border-emerald-600/80 p-2.5 rounded text-[11px] text-left text-slate-200 max-w-sm mb-3 space-y-1 shadow-inner">
+                    <p class="text-emerald-300 font-bold border-b border-slate-700 pb-0.5">【システム＆アクション】</p>
+                    <p id="descChar1">・<span class="text-cyan-300">ゴエモン</span>: キーボード鞭(近接) ＆ 5.25インチFD投げ(遠距離)</p>
+                    <p id="descChar2">・<span class="text-pink-300">エビス丸</span>: Wi-Fiルーター扇(近接) ＆ CD-ROMバースト(遠距離)</p>
+                    <p>・<span class="text-yellow-300">パーツ屋/賭場</span>: 武器強化・回復・バイナリハッキング賭け！</p>
+                </div>
+
+                <!-- キャラ選択 -->
+                <div class="w-full max-w-xs space-y-2">
+                    <p class="text-xs font-bold text-amber-300">▼ プレイヤー選択 (1P) ▼</p>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="btnGoemon" class="py-2.5 bg-blue-950 hover:bg-blue-900 border-2 border-blue-400 rounded-lg text-white text-xs font-bold flex flex-col items-center shadow-lg transition">
+                            <span class="text-sm">🔵 ゴエモン</span>
+                            <span id="goemonWeaponDesc" class="text-[9px] text-blue-200 mt-0.5">KBキセル / FD投げ</span>
+                        </button>
+                        <button id="btnEbisumaru" class="py-2.5 bg-pink-950 hover:bg-pink-900 border-2 border-pink-400 rounded-lg text-white text-xs font-bold flex flex-col items-center shadow-lg transition">
+                            <span class="text-sm">🌸 エビス丸</span>
+                            <span id="ebisumaruWeaponDesc" class="text-[9px] text-pink-200 mt-0.5">Wi-Fi扇 / CD投げ</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ショップ (PCパーツ屋 / よろず屋) -->
+            <div id="shopScreen" class="absolute inset-0 bg-slate-950/95 border-4 border-emerald-700 p-3 z-30 hidden flex flex-col justify-between backdrop-blur-sm">
+                <div>
+                    <div class="flex justify-between items-center border-b border-emerald-600 pb-1.5 mb-2">
+                        <h2 id="shopTitle" class="text-sm font-bold text-emerald-400 flex items-center gap-1">🏪 PCよろずパーツ屋</h2>
+                        <div class="text-xs text-amber-300">所持金: <span id="shopMoney" class="text-yellow-400 font-bold text-sm">0</span> 両</div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 my-2">
+                        <div class="bg-slate-900 border border-slate-700 p-2 rounded text-center shadow-md">
+                            <div class="text-xl mb-1">🔋</div>
+                            <div id="item1Title" class="text-[11px] font-bold text-emerald-200">大容量バッテリ</div>
+                            <div class="text-[9px] text-slate-400 my-1">HP全回復</div>
+                            <button id="buyDangoBtn" class="w-full mt-1 bg-emerald-700 hover:bg-emerald-600 active:bg-emerald-800 text-white text-[10px] py-1 rounded font-bold transition">30両</button>
+                        </div>
+                        <div class="bg-slate-900 border border-slate-700 p-2 rounded text-center shadow-md">
+                            <div class="text-xl mb-1">💾</div>
+                            <div id="item2Title" class="text-[11px] font-bold text-emerald-200">オーバークロック</div>
+                            <div class="text-[9px] text-slate-400 my-1">武器レベルUP</div>
+                            <button id="buyCatBtn" class="w-full mt-1 bg-emerald-700 hover:bg-emerald-600 active:bg-emerald-800 text-white text-[10px] py-1 rounded font-bold transition">70両</button>
+                        </div>
+                        <div class="bg-slate-900 border border-slate-700 p-2 rounded text-center shadow-md">
+                            <div class="text-xl mb-1">🔑</div>
+                            <div id="item3Title" class="text-[11px] font-bold text-emerald-200">アクセスパスKey</div>
+                            <div class="text-[9px] text-slate-400 my-1">関所に必要</div>
+                            <button id="buyPassBtn" class="w-full mt-1 bg-emerald-700 hover:bg-emerald-600 active:bg-emerald-800 text-white text-[10px] py-1 rounded font-bold transition">100両</button>
+                        </div>
+                    </div>
+                </div>
+                <button id="closeShopBtn" class="w-full py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-200 text-xs font-bold rounded transition">店を出る (ESC / W)</button>
+            </div>
+
+            <!-- サイバーハッキング / 丁半賭場 -->
+            <div id="diceScreen" class="absolute inset-0 bg-slate-950/95 border-4 border-indigo-700 p-3 z-30 hidden flex flex-col justify-between text-center backdrop-blur-sm">
+                <div>
+                    <h2 id="diceTitle" class="text-sm font-bold text-indigo-400 mb-1">💻 サイバーハッキング賭場 🎲</h2>
+                    <p id="diceDesc" class="text-[10px] text-slate-300 mb-2">「バイナリデータのパリティ(奇数/偶数)を予想せよ！」</p>
+                    <div id="diceResult" class="text-xl my-3 font-mono font-bold text-amber-300 min-h-[38px] bg-slate-900 p-1.5 border border-indigo-800 rounded flex items-center justify-center shadow-inner">0x00 [STANDBY]</div>
+                    <div class="text-xs text-slate-300 mb-3">賭け金: 20両 | 所持金: <span id="diceMoney" class="text-yellow-400 font-bold">0</span> 両</div>
+                    <div class="flex justify-center gap-3">
+                        <button id="betEvenBtn" class="px-4 py-2 bg-blue-800 hover:bg-blue-700 active:bg-blue-900 border border-blue-400 text-white font-bold rounded-lg text-xs transition">丁 / EVEN [0]</button>
+                        <button id="betOddBtn" class="px-4 py-2 bg-purple-800 hover:bg-purple-700 active:bg-purple-900 border border-purple-400 text-white font-bold rounded-lg text-xs transition">半 / ODD [1]</button>
+                    </div>
+                </div>
+                <button id="closeDiceBtn" class="w-full py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-indigo-200 text-xs font-bold rounded transition">賭場を出る (ESC / W)</button>
+            </div>
+
+            <!-- DOS ターミナル -->
+            <div id="terminalScreen" class="absolute inset-0 bg-black/95 text-emerald-400 font-mono p-3 z-40 hidden flex flex-col justify-between text-xs">
+                <div>
+                    <div class="border-b border-emerald-800 pb-1 mb-2 font-bold flex justify-between">
+                        <span>&gt;_ GOEMON_OS DEBUG TERMINAL</span>
+                        <button id="closeTermBtn" class="text-red-400 hover:text-red-300">[X]</button>
+                    </div>
+                    <div id="termLog" class="h-32 overflow-y-auto space-y-1 text-[11px] text-slate-300">
+                        <p class="text-emerald-400">GOEMON OS Terminal Ready.</p>
+                        <p>Type <span class="text-yellow-300 font-bold">help</span> for commands.</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1 bg-slate-900 p-1 border border-emerald-800 rounded">
+                    <span class="text-emerald-400 font-bold">&gt;</span>
+                    <input type="text" id="termInput" class="w-full bg-transparent text-emerald-300 outline-none font-mono text-xs" placeholder="help, money, weapon, god, pass, boss...">
+                </div>
+            </div>
+
+            <!-- インパクト戦 UI -->
+            <div id="impactOverlay" class="absolute inset-0 z-20 hidden pointer-events-none flex flex-col justify-between p-2">
+                <div class="flex justify-between items-center bg-slate-950/85 px-3 py-1.5 rounded-lg border border-emerald-500 text-[10px] shadow-lg">
+                    <div class="text-cyan-300 font-bold flex items-center gap-1">🤖 インパクト: <span id="impactHpText" class="text-emerald-400 text-xs">100</span></div>
+                    <div class="text-yellow-300 font-bold">💰 所持両: <span id="impactCoinText" class="text-yellow-400 text-xs">0</span>両</div>
+                    <div class="text-red-400 font-bold flex items-center gap-1">👹 からくり城主: <span id="bossHpText" class="text-red-300 text-xs">100</span></div>
+                </div>
+                <div class="text-center bg-slate-950/85 py-1 px-2 rounded border border-amber-600 text-[9px] text-amber-200">
+                    [Y] 左パンチ | [A] 右パンチ | [X] 百烈小判バズーカ (10両) | [B] ガード
+                </div>
+            </div>
+
+            <!-- ゲームオーバー -->
+            <div id="gameOverScreen" class="absolute inset-0 bg-red-950/95 flex flex-col items-center justify-center p-3 z-40 hidden text-center">
+                <h2 class="text-3xl font-extrabold text-red-500 mb-1 drop-shadow-[0_2px_0_rgba(0,0,0,1)]">SYSTEM CRASH !</h2>
+                <p class="text-amber-200 text-xs mb-4">ゴエモン一行はプログラムエラーで停止した…</p>
+                <button id="restartBtn" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded-lg border border-amber-300 shadow-lg transition">REBOOT (再起動)</button>
+            </div>
+
+            <!-- クリア画面 -->
+            <div id="clearScreen" class="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-3 z-40 hidden text-center">
+                <div class="text-4xl mb-2 animate-bounce">🎉 💻 🎆</div>
+                <h2 class="text-2xl font-extrabold text-emerald-400 mb-1 tracking-wider">MISSION COMPLETE!</h2>
+                <p class="text-slate-200 text-xs mb-3">Cyber江戸の平穏を取り戻した！</p>
+                <div id="finalScore" class="text-sm font-bold text-amber-300 mb-4 bg-slate-900 px-4 py-2 rounded-lg border border-emerald-500 shadow-inner">
+                    最終スコア: 0
+                </div>
+                <button id="clearRestartBtn" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg border border-emerald-300 shadow-lg transition">再起動して再び旅立つ</button>
+            </div>
+        </div>
+
+        <!-- SFC/PC コントローラー UI -->
+        <div class="w-full mt-2 grid grid-cols-2 gap-2 select-none max-w-2xl">
+            <!-- 十字キー -->
+            <div class="flex flex-col items-center justify-center">
+                <div class="grid grid-cols-3 gap-1">
+                    <div></div>
+                    <button id="btnUp" class="w-10 h-9 bg-slate-800 border-2 border-slate-600 rounded text-emerald-300 font-bold text-xs flex items-center justify-center active:bg-slate-700 shadow">▲ W</button>
+                    <div></div>
+                    <button id="btnLeft" class="w-10 h-9 bg-slate-800 border-2 border-slate-600 rounded text-emerald-300 font-bold text-xs flex items-center justify-center active:bg-slate-700 shadow">◀ A</button>
+                    <div class="w-10 h-9 bg-slate-900 border border-slate-800 rounded flex items-center justify-center text-[8px] text-slate-500">PC98</div>
+                    <button id="btnRight" class="w-10 h-9 bg-slate-800 border-2 border-slate-600 rounded text-emerald-300 font-bold text-xs flex items-center justify-center active:bg-slate-700 shadow">D ▶</button>
+                    <div></div>
+                    <button id="btnDown" class="w-10 h-9 bg-slate-800 border-2 border-slate-600 rounded text-emerald-300 font-bold text-xs flex items-center justify-center active:bg-slate-700 shadow">▼ S</button>
+                    <div></div>
+                </div>
+            </div>
+
+            <!-- ボタン -->
+            <div class="flex items-center justify-center">
+                <div class="grid grid-cols-3 gap-1.5 items-center">
+                    <div></div>
+                    <button id="btnX" class="sfc-btn sfc-btn-x w-11 h-11 rounded-full text-white font-bold text-[10px] flex flex-col items-center justify-center">
+                        <span>X (K)</span><span class="text-[7px] opacity-80">FD/遠攻</span>
+                    </button>
+                    <div></div>
+                    <button id="btnY" class="sfc-btn sfc-btn-y w-11 h-11 rounded-full text-white font-bold text-[10px] flex flex-col items-center justify-center">
+                        <span>Y (J)</span><span class="text-[7px] opacity-80">KB/近攻</span>
+                    </button>
+                    <div></div>
+                    <button id="btnA" class="sfc-btn sfc-btn-a w-11 h-11 rounded-full text-white font-bold text-[10px] flex flex-col items-center justify-center">
+                        <span>A (L)</span><span class="text-[7px] opacity-80">右P</span>
+                    </button>
+                    <div></div>
+                    <button id="btnB" class="sfc-btn sfc-btn-b w-11 h-11 rounded-full text-white font-bold text-[10px] flex flex-col items-center justify-center">
+                        <span>B (Space)</span><span class="text-[7px] opacity-80">飛/防</span>
+                    </button>
+                    <div></div>
+                </div>
+            </div>
+        </div>
+
+        <footer class="w-full text-center text-[10px] text-slate-400 mt-2">
+            PCキーボード操作: [A/D]左右移動 | [W/Space]ジャンプ/店入 | [J]近接攻撃 | [K]遠距離(小判/FD) | [~]DOS端末
+        </footer>
+    </div>
+
+    <script>
+        // --- PC-98 (FM Synth YM2608) & SFC (SPC700) 高音質Web Audioオーディオエンジン ---
+        class DualAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+                this.soundMode = 'FM'; // 'FM' (PC-98 YM2608) or 'SPC' (SFC SPC700)
+                this.bgmTimer = null;
+                this.bgmStep = 0;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+            }
+
+            fddAccessSound() {
+                if (!this.enabled) return;
+                this.init();
+                const led = document.getElementById('ledFdd');
+                if (led) led.classList.add('busy');
+
+                try {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(140, this.ctx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(30, this.ctx.currentTime + 0.08);
+
+                    gain.gain.setValueAtTime(0.08, this.ctx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0, this.ctx.currentTime + 0.08);
+
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + 0.08);
+                } catch(e) {}
+
+                setTimeout(() => { if (led) led.classList.remove('busy'); }, 180);
+            }
+
+            playTone(freq, duration, vol = 0.1, type = null) {
+                if (!this.enabled) return;
+                this.init();
+                try {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+
+                    const mode = type || (this.soundMode === 'FM' ? 'sine' : 'square');
+                    osc.type = mode;
+
+                    if (this.soundMode === 'FM' && mode === 'sine') {
+                        // FM変調風の倍音付加
+                        const mod = this.ctx.createOscillator();
+                        const modGain = this.ctx.createGain();
+                        mod.frequency.value = freq * 2;
+                        modGain.gain.value = freq * 0.4;
+                        mod.connect(modGain);
+                        modGain.connect(osc.frequency);
+                        mod.start();
+                        mod.stop(this.ctx.currentTime + duration);
+                    }
+
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + duration);
+
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + duration);
+                } catch(e) {}
+            }
+
+            // 効果音
+            jump() { this.playTone(320, 0.1, 0.08); }
+            attack() { this.playTone(580, 0.08, 0.12, 'sawtooth'); }
+            floppyThrow() { this.fddAccessSound(); this.playTone(920, 0.09, 0.08); }
+            getCoin() {
+                this.playTone(1046, 0.05, 0.08);
+                setTimeout(() => this.playTone(1318, 0.08, 0.08), 45);
+            }
+            hit() { this.playTone(110, 0.18, 0.15, 'sawtooth'); }
+            impactPunch() {
+                this.playTone(80, 0.22, 0.2, 'sawtooth');
+                this.playTone(160, 0.15, 0.15, 'square');
+            }
+            impactLaser() {
+                this.playTone(1400, 0.35, 0.18, 'sawtooth');
+            }
+            powerUp() {
+                [330, 392, 523, 659, 784].forEach((f, i) => {
+                    setTimeout(() => this.playTone(f, 0.08, 0.08), i * 45);
+                });
+            }
+
+            // BGM ループ
+            startBGM(type = 'town') {
+                this.stopBGM();
+                if (!this.enabled) return;
+                this.init();
+
+                const notes = type === 'town' 
+                    ? [261, 329, 392, 523, 440, 392, 329, 293] 
+                    : [130, 146, 164, 130, 196, 174, 164, 146];
+
+                this.bgmTimer = setInterval(() => {
+                    if (!this.enabled) return;
+                    const freq = notes[this.bgmStep % notes.length];
+                    this.playTone(freq, 0.14, 0.04);
+                    // ベース音
+                    if (this.bgmStep % 2 === 0) {
+                        this.playTone(freq / 2, 0.18, 0.03, 'triangle');
+                    }
+                    this.bgmStep++;
+                }, 150);
+            }
+
+            stopBGM() {
+                if (this.bgmTimer) {
+                    clearInterval(this.bgmTimer);
+                    this.bgmTimer = null;
+                }
+            }
+        }
+
+        const audio = new DualAudioEngine();
+
+        // --- STREAMING_CHUNK:Setting up Game Variables and Physics Canvas... ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const SNES_W = 256;
+        const SNES_H = 224;
+
+        let gameState = 'TITLE'; // TITLE, ACTION, SHOP, DICE, IMPACT, GAMEOVER, CLEAR
+        let themeMode = 'cyber'; // 'cyber' or 'classic'
+        let selectedChar = 'goemon';
+        let cameraX = 0;
+        let score = 0;
+        let crtEnabled = true;
+        let godMode = false;
+        let cameraShake = 0;
+
+        const MAP_WIDTH = 2000;
+        const GROUND_Y = 182;
+
+        // プレイヤーオブジェクト
+        const player = {
+            x: 40,
+            y: GROUND_Y - 24,
+            w: 16,
+            h: 24,
+            vx: 0,
+            vy: 0,
+            speed: 2.3,
+            jumpPower: 7.0,
+            isGrounded: false,
+            facing: 'right',
+            hp: 6,
+            maxHp: 6,
+            money: 30,
+            passes: 0,
+            weaponLvl: 1, // 1, 2, 3
+            isAttacking: false,
+            attackTimer: 0,
+            attackType: 'melee',
+            invincibleTimer: 0,
+            animFrame: 0,
+            animTimer: 0
+        };
+
+        // インパクト戦オブジェクト
+        const impact = {
+            hp: 100,
+            maxHp: 100,
+            bossHp: 100,
+            leftPunch: 0,
+            rightPunch: 0,
+            blocking: false,
+            bossX: 0,
+            bossZ: 320,
+            bossVx: 1.8,
+            laserAnim: 0
+        };
+
+        let keys = {};
+        let enemies = [];
+        let items = [];
+        let projectiles = [];
+        let particles = [];
+        let buildings = [];
+
+        function initStage() {
+            cameraX = 0;
+            score = 0;
+            player.x = 40;
+            player.y = GROUND_Y - player.h;
+            player.vx = 0;
+            player.vy = 0;
+            player.hp = 6;
+            player.money = 30;
+            player.passes = 0;
+            player.weaponLvl = 1;
+
+            buildings = [
+                { x: 140, type: 'shop', title: themeMode === 'cyber' ? 'PCショップ' : 'よろず屋' },
+                { x: 420, type: 'dice', title: themeMode === 'cyber' ? 'サイバー賭場' : '丁半賭場' },
+                { x: 880, type: 'shop', title: themeMode === 'cyber' ? 'PCショップ' : 'よろず屋' },
+                { x: 1300, type: 'dice', title: themeMode === 'cyber' ? 'サイバー賭場' : '丁半賭場' },
+                { x: 1780, type: 'castle', title: themeMode === 'cyber' ? '関所メインフレーム' : '江戸関所' }
+            ];
+
+            enemies = [
+                { x: 280, type: 'ninja', hp: 2, vx: -0.7 },
+                { x: 580, type: 'bot', hp: 3, vx: -1.0 },
+                { x: 780, type: 'ninja', hp: 3, vx: -0.8 },
+                { x: 1100, type: 'bot', hp: 4, vx: -1.2 },
+                { x: 1450, type: 'ninja', hp: 5, vx: -1.0 },
+                { x: 1650, type: 'bot', hp: 6, vx: -1.4 }
+            ].map(e => ({ ...e, y: GROUND_Y - 22, w: 16, h: 22, isDead: false, anim: 0 }));
+
+            items = [
+                { x: 220, y: GROUND_Y - 45, type: 'coin', val: 10 },
+                { x: 680, y: GROUND_Y - 45, type: 'pass' },
+                { x: 1020, y: GROUND_Y - 45, type: 'cat' },
+                { x: 1250, y: GROUND_Y - 45, type: 'pass' },
+                { x: 1580, y: GROUND_Y - 45, type: 'pass' }
+            ];
+
+            projectiles = [];
+            particles = [];
+
+            impact.hp = 100;
+            impact.bossHp = 100;
+            impact.leftPunch = 0;
+            impact.rightPunch = 0;
+            impact.bossZ = 320;
+            impact.laserAnim = 0;
+        }
+
+        // テーマ切替
+        function applyThemeText() {
+            const isCyber = themeMode === 'cyber';
+            document.getElementById('subHeading').innerText = isCyber ? '💻 〜Cyberからくり道中＆インパクト大決戦〜 💻' : '🏯 〜ゆき姫救出＆からくりインパクト〜 🏯';
+            
+            document.getElementById('descChar1').innerHTML = isCyber ? 
+                '・<span class="text-cyan-300">ゴエモン</span>: キーボード鞭(近接) ＆ 5.25"FD投げ(遠距離)' :
+                '・<span class="text-blue-300">ゴエモン</span>: 黄金キセル(近接) ＆ 小判投げ(遠距離)';
+            document.getElementById('descChar2').innerHTML = isCyber ?
+                '・<span class="text-pink-300">エビス丸</span>: Wi-Fiルーター扇(近接) ＆ CD-ROMバースト(遠距離)' :
+                '・<span class="text-pink-300">エビス丸</span>: 華麗なる扇子(近接) ＆ 投げ扇子(遠距離)';
+
+            document.getElementById('goemonWeaponDesc').innerText = isCyber ? 'KBキセル / FD投げ' : 'キセル / 小判投げ';
+            document.getElementById('ebisumaruWeaponDesc').innerText = isCyber ? 'Wi-Fi扇 / CD投げ' : '扇子 / 扇投げ';
+
+            document.getElementById('shopTitle').innerText = isCyber ? '🏪 PCよろずパーツ屋' : '🏪 よろず屋';
+            document.getElementById('item1Title').innerText = isCyber ? '大容量バッテリ' : 'みたらし団子';
+            document.getElementById('item2Title').innerText = isCyber ? 'オーバークロック' : '黄金の招き猫';
+            document.getElementById('item3Title').innerText = isCyber ? 'アクセスKey' : '通行手形';
+
+            document.getElementById('diceTitle').innerText = isCyber ? '💻 サイバーハッキング賭場 🎲' : '🎲 丁半賭場 🎲';
+            document.getElementById('diceDesc').innerText = isCyber ? '「バイナリデータのパリティ(奇数/偶数)を予想せよ！」' : '「丁（偶数）か 半（奇数）か！？」';
+
+            if (isCyber) {
+                document.getElementById('modeCyberBtn').className = "bg-emerald-900 border border-emerald-400 px-2 py-0.5 rounded text-emerald-200 font-bold transition";
+                document.getElementById('modeClassicBtn').className = "bg-amber-950/40 border border-slate-700 px-2 py-0.5 rounded text-slate-400 transition";
+                document.getElementById('sysSpecs').innerText = "CPU: NEC V30 10MHz | SOUND: ONAO 6ch FM";
+            } else {
+                document.getElementById('modeClassicBtn').className = "bg-amber-900 border border-amber-400 px-2 py-0.5 rounded text-amber-200 font-bold transition";
+                document.getElementById('modeCyberBtn').className = "bg-emerald-950/40 border border-slate-700 px-2 py-0.5 rounded text-slate-400 transition";
+                document.getElementById('sysSpecs').innerText = "CPU: Ricoh 5A22 3.58MHz | SOUND: SPC700 8ch PCM";
+            }
+        }
+
+        document.getElementById('modeCyberBtn').addEventListener('click', () => { themeMode = 'cyber'; applyThemeText(); if (gameState==='ACTION') initStage(); });
+        document.getElementById('modeClassicBtn').addEventListener('click', () => { themeMode = 'classic'; applyThemeText(); if (gameState==='ACTION') initStage(); });
+
+        document.getElementById('soundModeBtn').addEventListener('click', () => {
+            audio.soundMode = audio.soundMode === 'FM' ? 'SPC' : 'FM';
+            document.getElementById('soundModeBtn').innerText = `🎵 音源: ${audio.soundMode === 'FM' ? 'PC-98 FM (YM2608)' : 'SFC SPC700'}`;
+            audio.fddAccessSound();
+        });
+
+        // ターミナル
+        document.getElementById('terminalBtn').addEventListener('click', () => document.getElementById('terminalScreen').classList.toggle('hidden'));
+        document.getElementById('closeTermBtn').addEventListener('click', () => document.getElementById('terminalScreen').classList.add('hidden'));
+
+        document.getElementById('termInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const cmd = e.target.value.trim().toLowerCase();
+                e.target.value = '';
+                const log = document.getElementById('termLog');
+                log.innerHTML += `<p class="text-amber-300">&gt; ${cmd}</p>`;
+
+                if (cmd === 'help') {
+                    log.innerHTML += `<p>Commands: <span class="text-yellow-300">money, weapon, god, pass, boss, cls</span></p>`;
+                } else if (cmd === 'money') {
+                    player.money += 500;
+                    log.innerHTML += `<p class="text-emerald-400">Money +500 両!</p>`;
+                } else if (cmd === 'weapon') {
+                    player.weaponLvl = 3;
+                    log.innerHTML += `<p class="text-emerald-400">Weapon level MAX!</p>`;
+                } else if (cmd === 'god') {
+                    godMode = !godMode;
+                    log.innerHTML += `<p class="text-emerald-400">Godmode: ${godMode}</p>`;
+                } else if (cmd === 'pass') {
+                    player.passes = 3;
+                    log.innerHTML += `<p class="text-emerald-400">Passes = 3! 関所突破可能!</p>`;
+                } else if (cmd === 'boss') {
+                    player.passes = 3;
+                    document.getElementById('terminalScreen').classList.add('hidden');
+                    startImpactBattle();
+                } else if (cmd === 'cls') {
+                    log.innerHTML = '';
+                } else {
+                    log.innerHTML += `<p class="text-red-400">Unknown command.</p>`;
+                }
+                log.scrollTop = log.scrollHeight;
+            }
+        });
+
+        window.addEventListener('keydown', e => {
+            keys[e.key] = true;
+            if (e.key === '`' || e.key === '~') {
+                document.getElementById('terminalScreen').classList.toggle('hidden');
+            }
+            if (gameState === 'ACTION') {
+                if (['j', 'J', 'y', 'Y'].includes(e.key)) triggerAttack('melee');
+                if (['k', 'K', 'x', 'X'].includes(e.key)) triggerAttack('sub');
+                if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') checkBuildingEnter();
+            } else if (gameState === 'IMPACT') {
+                if (e.key === 'y' || e.key === 'Y' || e.key === 'j') triggerImpactPunch('left');
+                if (e.key === 'a' || e.key === 'A' || e.key === 'l') triggerImpactPunch('right');
+                if (e.key === 'x' || e.key === 'X' || e.key === 'k') triggerImpactBazooka();
+                if (e.key === 'b' || e.key === 'B' || e.key === ' ') impact.blocking = true;
+            } else if (gameState === 'SHOP' && (e.key === 'Escape' || e.key === 'w')) closeShop();
+            else if (gameState === 'DICE' && (e.key === 'Escape' || e.key === 'w')) closeDice();
+        });
+
+        window.addEventListener('keyup', e => {
+            keys[e.key] = false;
+            if (gameState === 'IMPACT' && (e.key === 'b' || e.key === 'B' || e.key === ' ')) impact.blocking = false;
+        });
+
+        const bindBtn = (id, keyName, onPress) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); keys[keyName] = true; if (onPress) onPress(); });
+            el.addEventListener('touchend', (e) => { e.preventDefault(); keys[keyName] = false; });
+            el.addEventListener('mousedown', () => { keys[keyName] = true; if (onPress) onPress(); });
+            el.addEventListener('mouseup', () => { keys[keyName] = false; });
+        };
+
+        bindBtn('btnLeft', 'a');
+        bindBtn('btnRight', 'd');
+        bindBtn('btnUp', 'w', () => { if (gameState === 'ACTION') checkBuildingEnter(); });
+        bindBtn('btnDown', 's');
+        bindBtn('btnY', 'j', () => { if (gameState === 'ACTION') triggerAttack('melee'); else if (gameState === 'IMPACT') triggerImpactPunch('left'); });
+        bindBtn('btnX', 'k', () => { if (gameState === 'ACTION') triggerAttack('sub'); else if (gameState === 'IMPACT') triggerImpactBazooka(); });
+        bindBtn('btnA', 'l', () => { if (gameState === 'IMPACT') triggerImpactPunch('right'); });
+        bindBtn('btnB', ' ', () => { if (gameState === 'IMPACT') impact.blocking = true; });
+
+        document.getElementById('btnGoemon').addEventListener('click', () => { selectedChar = 'goemon'; startGame(); });
+        document.getElementById('btnEbisumaru').addEventListener('click', () => { selectedChar = 'ebisumaru'; startGame(); });
+        document.getElementById('restartBtn').addEventListener('click', () => location.reload());
+        document.getElementById('clearRestartBtn').addEventListener('click', () => location.reload());
+
+        document.getElementById('crtToggleBtn').addEventListener('click', () => {
+            crtEnabled = !crtEnabled;
+            const container = document.getElementById('screenContainer');
+            if (crtEnabled) container.classList.add('crt-overlay');
+            else container.classList.remove('crt-overlay');
+            document.getElementById('crtToggleBtn').innerText = `📺 CRT: ${crtEnabled ? 'ON' : 'OFF'}`;
+        });
+
+        // ショップ・賭場イベント
+        document.getElementById('closeShopBtn').addEventListener('click', closeShop);
+        document.getElementById('buyDangoBtn').addEventListener('click', () => {
+            if (player.money >= 30) { player.money -= 30; player.hp = player.maxHp; audio.powerUp(); createParticles(player.x, player.y, '#10b981'); }
+        });
+        document.getElementById('buyCatBtn').addEventListener('click', () => {
+            if (player.money >= 70 && player.weaponLvl < 3) { player.money -= 70; player.weaponLvl++; audio.powerUp(); createParticles(player.x, player.y, '#facc15'); }
+        });
+        document.getElementById('buyPassBtn').addEventListener('click', () => {
+            if (player.money >= 100) { player.money -= 100; player.passes++; audio.powerUp(); createParticles(player.x, player.y, '#38bdf8'); }
+        });
+
+        document.getElementById('closeDiceBtn').addEventListener('click', closeDice);
+        document.getElementById('betEvenBtn').addEventListener('click', () => playDice('even'));
+        document.getElementById('betOddBtn').addEventListener('click', () => playDice('odd'));
+
+        function startGame() {
+            audio.fddAccessSound();
+            initStage();
+            gameState = 'ACTION';
+            document.getElementById('titleScreen').classList.add('hidden');
+            document.getElementById('impactOverlay').classList.add('hidden');
+            audio.startBGM('town');
+        }
+
+        function triggerAttack(type) {
+            if (player.isAttacking) return;
+            if (type === 'sub') {
+                if (player.money >= 5) {
+                    player.money -= 5;
+                    player.isAttacking = true;
+                    player.attackTimer = 12;
+                    player.attackType = 'sub';
+                    audio.floppyThrow();
+                    projectiles.push({
+                        x: player.facing === 'right' ? player.x + player.w : player.x - 8,
+                        y: player.y + 8,
+                        vx: player.facing === 'right' ? 5.2 : -5.2,
+                        type: themeMode === 'cyber' ? (selectedChar === 'goemon' ? 'floppy' : 'cd') : (selectedChar === 'goemon' ? 'coin' : 'fan')
+                    });
+                }
+            } else {
+                player.isAttacking = true;
+                player.attackTimer = 14;
+                player.attackType = 'melee';
+                audio.attack();
+            }
+        }
+
+        function checkBuildingEnter() {
+            buildings.forEach(b => {
+                if (Math.abs((player.x + player.w/2) - (b.x + 30)) < 24) {
+                    if (b.type === 'shop') openShop();
+                    else if (b.type === 'dice') openDice();
+                }
+            });
+        }
+
+        function openShop() {
+            gameState = 'SHOP';
+            document.getElementById('shopMoney').innerText = player.money;
+            document.getElementById('shopScreen').classList.remove('hidden');
+        }
+        function closeShop() {
+            gameState = 'ACTION';
+            document.getElementById('shopScreen').classList.add('hidden');
+        }
+
+        function openDice() {
+            gameState = 'DICE';
+            document.getElementById('diceMoney').innerText = player.money;
+            document.getElementById('diceResult').innerText = themeMode === 'cyber' ? '0x00 [STANDBY]' : '🎲 🎲';
+            document.getElementById('diceScreen').classList.remove('hidden');
+        }
+        function closeDice() {
+            gameState = 'ACTION';
+            document.getElementById('diceScreen').classList.add('hidden');
+        }
+
+        function playDice(betChoice) {
+            if (player.money < 20) return;
+            player.money -= 20;
+            const val = Math.floor(Math.random() * 256);
+            const isEven = val % 2 === 0;
+            const resultChoice = isEven ? 'even' : 'odd';
+
+            audio.powerUp();
+            document.getElementById('diceResult').innerText = themeMode === 'cyber' ? 
+                `0x${val.toString(16).toUpperCase().padStart(2,'0')} [${isEven ? 'EVEN/丁' : 'ODD/半'}]` :
+                `🎲 判定: ${isEven ? '丁 (Even)' : '半 (Odd)'}`;
+
+            if (betChoice === resultChoice) {
+                player.money += 40;
+                score += 250;
+            }
+            document.getElementById('diceMoney').innerText = player.money;
+        }
+
+        function startImpactBattle() {
+            gameState = 'IMPACT';
+            document.getElementById('impactOverlay').classList.remove('hidden');
+            audio.startBGM('impact');
+        }
+
+        function triggerImpactPunch(side) {
+            if (gameState !== 'IMPACT') return;
+            if (side === 'left' && impact.leftPunch <= 0) {
+                impact.leftPunch = 10; audio.impactPunch(); cameraShake = 4;
+                if (impact.bossZ < 120 && Math.abs(impact.bossX) < 50) {
+                    impact.bossHp = Math.max(0, impact.bossHp - 6);
+                    createParticles(128, 90, '#f87171');
+                }
+            } else if (side === 'right' && impact.rightPunch <= 0) {
+                impact.rightPunch = 10; audio.impactPunch(); cameraShake = 4;
+                if (impact.bossZ < 120 && Math.abs(impact.bossX) < 50) {
+                    impact.bossHp = Math.max(0, impact.bossHp - 6);
+                    createParticles(128, 90, '#f87171');
+                }
+            }
+            checkImpactWin();
+        }
+
+        function triggerImpactBazooka() {
+            if (gameState !== 'IMPACT' || player.money < 10) return;
+            player.money -= 10;
+            audio.impactLaser();
+            cameraShake = 8;
+            impact.laserAnim = 15;
+            impact.bossHp = Math.max(0, impact.bossHp - 22);
+            createParticles(128, 80, '#facc15');
+            checkImpactWin();
+        }
+
+        function checkImpactWin() {
+            document.getElementById('impactHpText').innerText = impact.hp;
+            document.getElementById('impactCoinText').innerText = player.money;
+            document.getElementById('bossHpText').innerText = impact.bossHp;
+
+            if (impact.bossHp <= 0) {
+                gameState = 'CLEAR';
+                document.getElementById('impactOverlay').classList.add('hidden');
+                score += player.money * 50 + impact.hp * 100;
+                document.getElementById('finalScore').innerText = `最終スコア: ${score} 両相当`;
+                document.getElementById('clearScreen').classList.remove('hidden');
+                audio.stopBGM();
+            }
+        }
+
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 8; i++) {
+                particles.push({
+                    x: x, y: y,
+                    vx: (Math.random() - 0.5) * 4,
+                    vy: (Math.random() - 0.5) * 4,
+                    life: 15 + Math.random() * 10,
+                    color: color
+                });
+            }
+        }
+
+        function update() {
+            if (cameraShake > 0) cameraShake--;
+
+            if (gameState === 'ACTION') {
+                // 左右移動
+                if (keys['a'] || keys['A'] || keys['ArrowLeft']) {
+                    player.vx = -player.speed;
+                    player.facing = 'left';
+                } else if (keys['d'] || keys['D'] || keys['ArrowRight']) {
+                    player.vx = player.speed;
+                    player.facing = 'right';
+                } else {
+                    player.vx = 0;
+                }
+
+                // ジャンプ
+                if ((keys['w'] || keys['W'] || keys['ArrowUp'] || keys[' ']) && player.isGrounded) {
+                    player.vy = -player.jumpPower;
+                    player.isGrounded = false;
+                    audio.jump();
+                }
+
+                player.vy += 0.42; // 重力
+                player.x += player.vx;
+                player.y += player.vy;
+
+                // 地面判定
+                if (player.y + player.h >= GROUND_Y) {
+                    player.y = GROUND_Y - player.h;
+                    player.vy = 0;
+                    player.isGrounded = true;
+                }
+
+                // アニメーションタイマー
+                if (player.vx !== 0) {
+                    player.animTimer++;
+                    if (player.animTimer > 6) { player.animFrame = (player.animFrame + 1) % 4; player.animTimer = 0; }
+                } else { player.animFrame = 0; }
+
+                if (player.x < 0) player.x = 0;
+                if (player.x > MAP_WIDTH - player.w) player.x = MAP_WIDTH - player.w;
+
+                if (player.isAttacking) {
+                    player.attackTimer--;
+                    if (player.attackTimer <= 0) player.isAttacking = false;
+                }
+                if (player.invincibleTimer > 0) player.invincibleTimer--;
+
+                // カメラ追従
+                cameraX = player.x - SNES_W / 3;
+                if (cameraX < 0) cameraX = 0;
+                if (cameraX > MAP_WIDTH - SNES_W) cameraX = MAP_WIDTH - SNES_W;
+
+                // 弾丸更新
+                for (let i = projectiles.length - 1; i >= 0; i--) {
+                    let p = projectiles[i];
+                    p.x += p.vx;
+                    enemies.forEach(e => {
+                        if (!e.isDead && checkCollision(p, e)) {
+                            e.hp -= 2;
+                            projectiles.splice(i, 1);
+                            audio.hit();
+                            createParticles(e.x + 8, e.y + 10, '#f87171');
+                            if (e.hp <= 0) enemyKilled(e);
+                        }
+                    });
+                    if (p && (p.x < cameraX || p.x > cameraX + SNES_W)) projectiles.splice(i, 1);
+                }
+
+                // 近接攻撃判定
+                if (player.isAttacking && player.attackType === 'melee') {
+                    let attackRange = player.weaponLvl === 3 ? 38 : (player.weaponLvl === 2 ? 26 : 18);
+                    let atkRect = {
+                        x: player.facing === 'right' ? player.x + player.w : player.x - attackRange,
+                        y: player.y, w: attackRange, h: player.h
+                    };
+                    enemies.forEach(e => {
+                        if (!e.isDead && checkCollision(atkRect, e)) {
+                            e.hp -= player.weaponLvl * 2;
+                            audio.hit();
+                            cameraShake = 2;
+                            createParticles(e.x + 8, e.y + 10, '#fde047');
+                            if (e.hp <= 0) enemyKilled(e);
+                        }
+                    });
+                }
+
+                // 敵AI & 判定
+                enemies.forEach(e => {
+                    if (e.isDead) return;
+                    e.x += e.vx;
+                    if (e.x < 10 || e.x > MAP_WIDTH - 20) e.vx *= -1;
+
+                    if (!godMode && player.invincibleTimer === 0 && checkCollision(player, e)) {
+                        player.hp--;
+                        player.invincibleTimer = 45;
+                        player.vy = -3.5;
+                        cameraShake = 5;
+                        audio.hit();
+                        createParticles(player.x, player.y, '#ef4444');
+                        if (player.hp <= 0) {
+                            gameState = 'GAMEOVER';
+                            document.getElementById('gameOverScreen').classList.remove('hidden');
+                            audio.stopBGM();
+                        }
+                    }
+                });
+
+                // アイテム取得
+                for (let i = items.length - 1; i >= 0; i--) {
+                    let it = items[i];
+                    if (checkCollision(player, { x: it.x, y: it.y, w: 12, h: 12 })) {
+                        if (it.type === 'coin') { player.money += it.val; score += 100; audio.getCoin(); }
+                        else if (it.type === 'cat') { if (player.weaponLvl < 3) player.weaponLvl++; audio.powerUp(); }
+                        else if (it.type === 'pass') { player.passes++; score += 300; audio.powerUp(); }
+                        createParticles(it.x, it.y, '#facc15');
+                        items.splice(i, 1);
+                    }
+                }
+
+                // 関所進行チェック
+                const castle = buildings.find(b => b.type === 'castle');
+                if (castle && player.x > castle.x + 10) {
+                    if (player.passes >= 3) startImpactBattle();
+                    else player.x = castle.x - 10;
+                }
+            } else if (gameState === 'IMPACT') {
+                if (impact.leftPunch > 0) impact.leftPunch--;
+                if (impact.rightPunch > 0) impact.rightPunch--;
+                if (impact.laserAnim > 0) impact.laserAnim--;
+
+                impact.bossX += impact.bossVx;
+                if (Math.abs(impact.bossX) > 60) impact.bossVx *= -1;
+
+                impact.bossZ -= 2.0;
+                if (impact.bossZ < 40) {
+                    impact.bossZ = 280;
+                    if (!impact.blocking && !godMode) {
+                        impact.hp = Math.max(0, impact.hp - 12);
+                        cameraShake = 8;
+                    }
+                    audio.hit();
+                    checkImpactWin();
+                }
+            }
+
+            // パーティクル更新
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx; p.y += p.vy; p.life--;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        function enemyKilled(e) {
+            e.isDead = true; score += 150;
+            items.push({ x: e.x, y: GROUND_Y - 14, type: 'coin', val: 10 });
+        }
+
+        function checkCollision(r1, r2) {
+            return !(r2.x > r1.x + (r1.w||16) || r2.x + (r2.w||16) < r1.x ||
+                     r2.y > r1.y + (r1.h||20) || r2.y + (r2.h||20) < r1.y);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, SNES_W, SNES_H);
+
+            ctx.save();
+            if (cameraShake > 0) {
+                ctx.translate((Math.random() - 0.5) * cameraShake, (Math.random() - 0.5) * cameraShake);
+            }
+
+            if (gameState === 'IMPACT') {
+                // Mode 7 インパクト巨大ロボ戦（疑似3D）
+                ctx.fillStyle = themeMode === 'cyber' ? '#040d1a' : '#2e1065';
+                ctx.fillRect(0, 0, SNES_W, 110);
+
+                // サイバー街並み / 山並み
+                ctx.fillStyle = themeMode === 'cyber' ? '#065f46' : '#4c1d95';
+                for (let i = 0; i < 10; i++) {
+                    ctx.fillRect(i * 30 - (impact.bossX * 0.2), 60 + (i%3)*10, 20, 50);
+                }
+
+                // 地面 (Mode7 疑似奥行き)
+                ctx.fillStyle = themeMode === 'cyber' ? '#022c22' : '#451a03';
+                ctx.fillRect(0, 110, SNES_W, SNES_H - 110);
+                ctx.strokeStyle = themeMode === 'cyber' ? '#10b981' : '#b45309';
+                ctx.lineWidth = 1;
+                for (let y = 110; y < SNES_H; y += (y - 100) * 0.15) {
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(SNES_W, y); ctx.stroke();
+                }
+
+                // からくり城主（ボス）3D描画
+                const scale = Math.max(0.15, (320 - impact.bossZ) / 120);
+                const bW = 64 * scale; const bH = 80 * scale;
+                const bX = SNES_W / 2 + impact.bossX * scale - bW / 2;
+                const bY = 110 - bH * 0.8;
+
+                ctx.fillStyle = themeMode === 'cyber' ? '#0284c7' : '#dc2626';
+                ctx.fillRect(bX, bY, bW, bH);
+                ctx.fillStyle = '#facc15'; ctx.fillRect(bX + bW*0.2, bY + bH*0.15, bW*0.6, bH*0.25);
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(bX + bW*0.3, bY + bH*0.2, bW*0.15, bH*0.1); ctx.fillRect(bX + bW*0.55, bY + bH*0.2, bW*0.15, bH*0.1);
+
+                // レーザービーム攻撃演出
+                if (impact.laserAnim > 0) {
+                    ctx.fillStyle = '#fde047';
+                    ctx.fillRect(SNES_W/2 - 12, 100, 24, 80);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(SNES_W/2 - 6, 100, 12, 80);
+                }
+
+                // インパクト（自分）の手
+                ctx.fillStyle = '#2563eb';
+                ctx.beginPath(); ctx.arc(35, 175 - impact.leftPunch*5, 26, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(SNES_W - 35, 175 - impact.rightPunch*5, 26, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#93c5fd';
+                ctx.beginPath(); ctx.arc(35, 175 - impact.leftPunch*5, 12, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(SNES_W - 35, 175 - impact.rightPunch*5, 12, 0, Math.PI*2); ctx.fill();
+
+                if (impact.blocking) {
+                    ctx.fillStyle = 'rgba(16, 185, 129, 0.45)';
+                    ctx.fillRect(SNES_W/2 - 60, 100, 120, 90);
+                }
+
+            } else {
+                // アクション画面描画
+                ctx.fillStyle = themeMode === 'cyber' ? '#020617' : '#0f172a';
+                ctx.fillRect(0, 0, SNES_W, SNES_H);
+
+                // パララックス背景（富士山・サイバービル群）
+                ctx.fillStyle = themeMode === 'cyber' ? '#064e3b' : '#312e81';
+                for (let i = 0; i < 8; i++) {
+                    let bx = i * 80 - (cameraX * 0.2) % 80;
+                    ctx.fillRect(bx, 100, 45, 82);
+                }
+
+                ctx.save();
+                ctx.translate(-cameraX, 0);
+
+                // 地面
+                ctx.fillStyle = themeMode === 'cyber' ? '#0f172a' : '#78350f';
+                ctx.fillRect(0, GROUND_Y, MAP_WIDTH, SNES_H - GROUND_Y);
+                ctx.fillStyle = themeMode === 'cyber' ? '#10b981' : '#b45309';
+                ctx.fillRect(0, GROUND_Y, MAP_WIDTH, 4);
+
+                // 建物描画
+                buildings.forEach(b => {
+                    ctx.fillStyle = b.type === 'shop' ? '#047857' : (b.type === 'dice' ? '#4338ca' : '#1e293b');
+                    ctx.fillRect(b.x, GROUND_Y - 54, 60, 54);
+                    ctx.fillStyle = '#fef08a'; ctx.fillRect(b.x + 8, GROUND_Y - 40, 14, 16); ctx.fillRect(b.x + 38, GROUND_Y - 40, 14, 16);
+                    ctx.fillStyle = '#fff'; ctx.font = '9px DotGothic16';
+                    ctx.fillText(b.title, b.x + 2, GROUND_Y - 26);
+                });
+
+                // アイテム描画
+                items.forEach(it => {
+                    ctx.font = '12px sans-serif';
+                    if (it.type === 'coin') ctx.fillText(themeMode === 'cyber' ? '💾' : '🪙', it.x, it.y + 10);
+                    if (it.type === 'cat') ctx.fillText(themeMode === 'cyber' ? '⚡' : '🐱', it.x, it.y + 10);
+                    if (it.type === 'pass') ctx.fillText(themeMode === 'cyber' ? '🔑' : '📜', it.x, it.y + 10);
+                });
+
+                // プレイヤー描画（歩行・攻撃スプライト）
+                if (player.invincibleTimer % 4 < 2) {
+                    ctx.save();
+                    ctx.translate(player.x, player.y);
+                    if (player.facing === 'left') { ctx.translate(player.w, 0); ctx.scale(-1, 1); }
+
+                    // 歩行アニメーションオフセット
+                    const legOff = (player.animFrame % 2 === 0) ? 0 : 2;
+
+                    if (selectedChar === 'goemon') {
+                        // ゴエモン
+                        ctx.fillStyle = '#0284c7'; ctx.fillRect(2, 0, 12, 8); // 髪
+                        ctx.fillStyle = '#fde047'; ctx.fillRect(3, 8, 10, 6); // 顔
+                        ctx.fillStyle = themeMode === 'cyber' ? '#10b981' : '#dc2626'; ctx.fillRect(2, 14, 12, 8); // 服
+                        ctx.fillStyle = '#1e293b'; ctx.fillRect(2, 22 - legOff, 4, 2 + legOff); ctx.fillRect(10, 22 + legOff, 4, 2 - legOff); // 足
+                    } else {
+                        // エビス丸
+                        ctx.fillStyle = '#000'; ctx.fillRect(4, 0, 8, 6); // ちょんまげ
+                        ctx.fillStyle = '#fca5a5'; ctx.fillRect(3, 6, 10, 8); // 顔
+                        ctx.fillStyle = themeMode === 'cyber' ? '#a855f7' : '#ec4899'; ctx.fillRect(2, 14, 12, 8); // 服
+                        ctx.fillStyle = '#1e293b'; ctx.fillRect(2, 22 - legOff, 4, 2 + legOff); ctx.fillRect(10, 22 + legOff, 4, 2 - legOff); // 足
+                    }
+
+                    // 武器アタック演出
+                    if (player.isAttacking && player.attackType === 'melee') {
+                        ctx.save();
+                        ctx.translate(10, 12);
+                        if (themeMode === 'cyber') {
+                            ctx.fillStyle = selectedChar === 'goemon' ? '#38bdf8' : '#e879f9';
+                            ctx.fillRect(2, -4, player.weaponLvl * 11, 6);
+                            ctx.fillStyle = '#ffffff'; ctx.fillRect(4, -3, 3, 4);
+                        } else {
+                            ctx.fillStyle = '#b45309';
+                            ctx.fillRect(0, -2, player.weaponLvl * 11, 4);
+                        }
+                        ctx.restore();
+                    }
+                    ctx.restore();
+                }
+
+                // 敵キャラ描画
+                enemies.forEach(e => {
+                    if (e.isDead) return;
+                    ctx.fillStyle = e.type === 'bot' ? '#ef4444' : '#8b5cf6';
+                    ctx.fillRect(e.x, e.y, e.w, e.h);
+                    ctx.fillStyle = '#facc15'; ctx.fillRect(e.x + 3, e.y + 4, 10, 4);
+                });
+
+                // 弾丸描画
+                projectiles.forEach(p => {
+                    if (p.type === 'floppy') {
+                        ctx.fillStyle = '#3b82f6'; ctx.fillRect(p.x, p.y, 8, 8);
+                        ctx.fillStyle = '#ffffff'; ctx.fillRect(p.x + 2, p.y + 1, 4, 3);
+                    } else if (p.type === 'cd') {
+                        ctx.fillStyle = '#e0e7ff'; ctx.beginPath(); ctx.arc(p.x + 4, p.y + 4, 4, 0, Math.PI*2); ctx.fill();
+                    } else {
+                        ctx.fillStyle = '#facc15'; ctx.fillRect(p.x, p.y, 6, 6);
+                    }
+                });
+
+                // パーティクル描画
+                particles.forEach(p => {
+                    ctx.fillStyle = p.color;
+                    ctx.fillRect(p.x, p.y, 2, 2);
+                });
+
+                ctx.restore();
+            }
+
+            // HUD ステータスバー
+            ctx.fillStyle = 'rgba(3, 7, 18, 0.9)';
+            ctx.fillRect(0, 0, SNES_W, 20);
+            ctx.strokeStyle = themeMode === 'cyber' ? '#10b981' : '#d97706';
+            ctx.strokeRect(0, 0, SNES_W, 20);
+
+            ctx.fillStyle = '#ef4444'; ctx.font = '10px DotGothic16';
+            ctx.fillText(`HP:${'❤️'.repeat(player.hp)}`, 6, 14);
+            ctx.fillStyle = '#facc15'; ctx.fillText(`両:${player.money}`, 92, 14);
+            ctx.fillStyle = '#38bdf8'; ctx.fillText(`Key:${player.passes}/3`, 148, 14);
+            ctx.fillStyle = '#10b981'; ctx.fillText(`LV:${player.weaponLvl}`, 208, 14);
+
+            // インタラクションガイド
+            buildings.forEach(b => {
+                if (Math.abs((player.x + player.w/2) - (b.x + 30)) < 24) {
+                    ctx.fillStyle = '#fef08a'; ctx.font = '10px DotGothic16';
+                    ctx.fillText(`▲ Wで ${b.title} にアクセス`, SNES_W/2 - 55, SNES_H - 10);
+                }
+            });
+
+            ctx.restore();
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.onload = () => {
+            applyThemeText();
+            initStage();
+            gameLoop();
+        };
+    </script>
+</body>
+</html>
